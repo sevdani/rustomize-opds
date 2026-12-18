@@ -11,6 +11,46 @@ fn default_datetime() -> DateTime<Utc> {
     Utc::now()
 }
 
+/// Custom deserializer for datetime to handle timezone-less format
+fn deserialize_datetime_with_timezone<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<DateTime<Utc>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let s: Option<String> = Option::deserialize(deserializer)?;
+    match s {
+        Some(s) => {
+            let s_trimmed = s.trim();
+            if s_trimmed.is_empty() {
+                return Ok(None);
+            }
+            // Try parsing with timezone first
+            if let Ok(dt) = DateTime::parse_from_rfc3339(s_trimmed) {
+                return Ok(Some(dt.with_timezone(&Utc)));
+            }
+            // Try parsing as date-only (YYYY-MM-DD)
+            if let Ok(dt) = chrono::NaiveDate::parse_from_str(s_trimmed, "%Y-%m-%d") {
+                return Ok(Some(dt.and_hms_opt(0, 0, 0).unwrap().and_utc()));
+            }
+            // Try parsing datetime without timezone (YYYY-MM-DDTHH:MM:SS)
+            if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(s_trimmed, "%Y-%m-%dT%H:%M:%S") {
+                return Ok(Some(dt.and_utc()));
+            }
+            // Try parsing datetime without timezone with fractional seconds
+            if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(s_trimmed, "%Y-%m-%dT%H:%M:%S%.f")
+            {
+                return Ok(Some(dt.and_utc()));
+            }
+            Err(serde::de::Error::custom(format!(
+                "unable to parse datetime: {}",
+                s_trimmed
+            )))
+        }
+        None => Ok(None),
+    }
+}
+
 /// OPDS 1.2 Feed
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename = "feed")]
@@ -21,8 +61,12 @@ pub struct Feed {
     /// Feed title
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// Updated date
-    #[serde(rename = "updated", skip_serializing_if = "Option::is_none")]
+    /// Updated date with custom deserializer for timezone-less format
+    #[serde(
+        rename = "updated",
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_datetime_with_timezone"
+    )]
     pub updated: Option<DateTime<Utc>>,
     /// Feed authors
     #[serde(default, rename = "author", skip_serializing_if = "Option::is_none")]
@@ -60,8 +104,12 @@ pub struct Entry {
     /// Entry title
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// Updated date
-    #[serde(rename = "updated", skip_serializing_if = "Option::is_none")]
+    /// Updated date with custom deserializer for timezone-less format
+    #[serde(
+        rename = "updated",
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_datetime_with_timezone"
+    )]
     pub updated: Option<DateTime<Utc>>,
     /// Entry authors
     #[serde(default, rename = "author", skip_serializing_if = "Option::is_none")]
